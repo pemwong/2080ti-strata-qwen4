@@ -1,5 +1,7 @@
 # 2080ti-strata-qwen4
 
+English | **[中文](README.zh-CN.md)**
+
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/status-field%20record-brightgreen.svg)](#benchmarks)
 [![GPU](https://img.shields.io/badge/GPU-RTX%202080%20Ti%2022GB-76b900.svg)](#hardware)
