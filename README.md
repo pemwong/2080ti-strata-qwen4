@@ -9,7 +9,7 @@ Running **Qwen4-35B-A3B** (UD-IQ4_XS, 256K context) on a single **22 GB RTX 2080
 
 This repo is a field record, not a pitch. It covers one specific machine, one specific build of Strata (0.2.26, which added official `qwen4exp` support), and the installation problems that cost the most time. All benchmark figures were measured on the hardware and software listed below; anything not measured is marked as unverified.
 
-> **The whole journey — diagnosis, installation, benchmarking, tuning, and this write-up — was carried out by an AI agent stack: DeepSeek Harness (DSH) driving the local Strata engine, served by Qwen4-35B-A3B itself.** The model that this document benchmarks is the same model that did the work: it diagnosed its own install failures (#7881, #7826, the `data_dir` trap), ran the A/B tests, and wrote the report. DSH orchestrated the tools; Strata served inference on the 2080 Ti; Qwen4-35B thought.
+> **The whole journey — diagnosis, installation, benchmarking, tuning, and this write-up — was carried out by an AI agent stack: [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) driving the local Strata engine, served by Qwen4-35B-A3B itself.** The model that this document benchmarks is the same model that did the work: it diagnosed its own install failures (#7881, #7826, the `data_dir` trap), ran the A/B tests, and wrote the report. DSH orchestrated the tools; Strata served inference on the 2080 Ti; Qwen4-35B thought.
 
 ---
 
@@ -198,7 +198,7 @@ An MTP draft layer was built from hf-mirror (`qwen4_mtp`, spec=3), but the engin
 
 ## Acknowledgements
 
-- **DeepSeek Harness (DSH) × Strata × Qwen4-35B** — the agent stack that produced this entire record: DSH orchestrated the work, Strata served inference on the 2080 Ti, and Qwen4-35B-A3B (this repo's benchmark subject) did the thinking, including diagnosing its own installation.
+- **[DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) × Strata × Qwen4-35B** — the agent stack that produced this entire record: DSH orchestrated the work, Strata served inference on the 2080 Ti, and Qwen4-35B-A3B (this repo's benchmark subject) did the thinking, including diagnosing its own installation.
 - [Strata](https://github.com/Niko1221/Strata) — the engine and its official `qwen4exp` support.
 - [Qwen4-35B-A3B on ModelScope](https://www.modelscope.cn/models/Qwen/Qwen4-35B-A3B) / [unsloth GGUF quantizations](https://hf-mirror.com/unsloth/Qwen4-35B-A3B-GGUF) — the model.
 - [hf-mirror](https://hf-mirror.com) — download mirror (direct HF was unreachable).
