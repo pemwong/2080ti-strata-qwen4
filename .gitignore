@@ -1,0 +1,4 @@
+# 2080ti-strata-qwen4 repo assets
+template/
+*.pyc
+__pycache__/

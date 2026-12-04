@@ -1,0 +1,206 @@
+# 2080ti-strata-qwen4
+
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Status](https://img.shields.io/badge/status-field%20record-brightgreen.svg)](#benchmarks)
+[![GPU](https://img.shields.io/badge/GPU-RTX%202080%20Ti%2022GB-76b900.svg)](#hardware)
+[![Model](https://img.shields.io/badge/model-Qwen4--35B--A3B--UD--IQ4__XS-orange.svg)](#software)
+
+Running **Qwen4-35B-A3B** (UD-IQ4_XS, 256K context) on a single **22 GB RTX 2080 Ti** with the **Strata** engine — every install step, every number, and every failure documented.
+
+This repo is a field record, not a pitch. It covers one specific machine, one specific build of Strata (0.2.26, which added official `qwen4exp` support), and the installation problems that cost the most time. All benchmark figures were measured on the hardware and software listed below; anything not measured is marked as unverified.
+
+---
+
+## Hardware
+
+| Component | Spec |
+| --- | --- |
+| GPU | NVIDIA RTX 2080 Ti, 22 GiB VRAM (Turing, sm_75) |
+| CPU | Intel i5-12490F (6C/12T) |
+| RAM | 64 GB |
+| OS | Windows 11 |
+
+## Software
+
+| Component | Version |
+| --- | --- |
+| Strata | 0.2.26 (official `qwen4exp` support) |
+| Engine | `strata-q4-lite` 0.1.74 (CUDA 13) |
+| Control | 0.1.74 |
+| Model | Qwen4-35B-A3B — MoE, 256 experts / top-8 |
+| Quantization | UD-IQ4_XS (the only level tested on this card) |
+| Model source | [unsloth/Qwen4-35B-A3B-GGUF](https://hf-mirror.com/unsloth/Qwen4-35B-A3B-GGUF) via [hf-mirror](https://hf-mirror.com) (direct HF returned 502) |
+
+Weights were verified byte-for-byte against upstream SHA-256 pins (three files: trunk shard, PLE/engram shard, mmproj).
+
+---
+
+## Quick start
+
+### 1. Download
+
+- Strata 0.2.26 from the [official releases](https://github.com/Niko1221/Strata/releases)
+- Qwen4-35B-A3B UD-IQ4_XS GGUF from [hf-mirror](https://hf-mirror.com/unsloth/Qwen4-35B-A3B-GGUF) (or [ModelScope](https://www.modelscope.cn/models/Qwen/Qwen4-35B-A3B))
+
+### 2. Install the model
+
+Run Strata's setup and point it at your real data directory. **Pass `--data-dir` explicitly** — the desktop app's `settings.json` may still point at an old, empty directory and trigger a re-download (see pitfall 3):
+
+```bat
+setup.bat --data-dir D:\Strata-data
+```
+
+Two manual fixes are needed on 0.2.26 (details in [Installation pitfalls](#installation-pitfalls)):
+
+1. Hard-link the UD-IQ4_XS second shard under the `Q4_K_XL` filename (same file, zero extra space).
+2. Strip the `{% generation %}` tag from the packed Jinja template (11373 → 11334 bytes).
+
+### 3. Launch
+
+The engine config used for every number below is checked in as [config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json](config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json) (paths sanitized). Core flags:
+
+```
+--pack <data>\packs\qwen4-35b-a3b-ud-iq4_xs
+--native <data>\models\qwen4-35b-a3b\trunk40-UD-IQ4_XS.gguf
+--native-dense-gguf <same as --native>
+--ple-gguf Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+--expert-profile expert-profile-40x256.bin
+--expert-cache auto --prefill 4096 --vram-reserve-mib 512
+--kv int8 --vision --spec 2
+--max-context 262144 --kv-resident 4096
+```
+
+Thinking defaults to `low` effort; vision runs on CPU (300 tokens per image).
+
+### 4. Verify
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"qwen4-35b-a3b-ud-iq4_xs","messages":[{"role":"user","content":"hello"}]}'
+```
+
+A first response with TTFT around 0.3 s and `n_ctx: 262144` in the response means the stack is up.
+
+---
+
+## Benchmarks
+
+Measured 2026-12-05 with Strata's `tools/strata_bench.py` (3 runs per test, medians with ranges; full methodology and raw data in [docs/bench-results/](docs/bench-results/)).
+
+| Workload | Metric | Result (median, range) |
+| --- | --- | --- |
+| Short Q&A | Decode | **77.2 tok/s** (67.5–80.5, n=9) |
+| Short Q&A | Time to first token | 0.33 s (0.28–0.41) |
+| 4K prompt, fresh | Prefill | 1733 tok/s (1644–1740) |
+| 16K prompt, fresh | Prefill | 1774 tok/s (1773–1787) |
+| 32K prompt, fresh | Prefill | 1755 tok/s (1738–1758) |
+| 32K prompt, fresh | TTFT | 18.32 s (18.27–18.47) |
+| Agent session | Decode | 74.1 tok/s (70.0–80.9, n=15) |
+| Agent session | KV cache reuse | 71.3% |
+
+![Decode and prefill throughput](assets/throughput-decode-prefill.webp)
+
+Prefill stays essentially flat from 4K to 32K on this card — which is why the 256K configuration is worth attempting at all.
+
+![KV cache reuse across an agent session](assets/agent-session-cache-hit.webp)
+
+In an agent session, 71.3% of prompt tokens are served from the conversation cache instead of being reprocessed, and decode holds at ~74 tok/s across turns.
+
+## Long context
+
+The 256K window is real, not just configured: a **252,340-token single prompt completed end-to-end**. Each row is one unique (uncached) prompt, effort off:
+
+| Prompt tokens | Prefill | TTFT | Decode |
+| ---: | ---: | ---: | ---: |
+| 2,980 | 1649 tok/s | 1.81 s | 63.0 tok/s |
+| 23,680 | 1837 tok/s | 12.89 s | 48.3 tok/s |
+| 94,690 | 1730 tok/s | 43.32 s | 70.9 tok/s |
+| 180,580 | 1572 tok/s | 59.67 s | 71.9 tok/s |
+| 252,340 | 1432 tok/s | 55.8 s | 53.6 tok/s |
+
+![Time to first token vs context length](assets/long-context-ttft.webp)
+
+Accuracy at 256K was **not** tested (no needle-in-haystack runs); this only proves the window fits and answers.
+
+---
+
+## Installation pitfalls
+
+Three issues account for most of the setup time. Each is reproducible on the listed versions.
+
+| # | Symptom | Cause | Fix |
+| --- | --- | --- | --- |
+| 1 | Installer demands a `Q4_K_XL` shard-2 download although the UD-IQ4_XS shard is already on disk | [Strata #7881](https://github.com/Niko1221/Strata/issues/7881): shard 2 is shared by three quantizations; the code only recognizes the `Q4_K_XL` filename | Hard-link the UD-IQ4_XS shard 2 under the `Q4_K_XL` name (same inode, zero extra space) |
+| 2 | Server exits silently during warm-up; log stops at "loading…" | [Strata #7826](https://github.com/Niko1221/Strata/issues/7826): the pack copies a `{% generation %}` tag into the Jinja template; compilation throws and the error is swallowed | Strip the tag from the template (11373 → 11334 bytes); keep the original as `.jinja.orig` |
+| 3 | Model re-downloads from the network on every install despite files being present | Desktop `settings.json` `data_dir` points at an old, empty directory | Always pass `--data-dir <real dir>` explicitly |
+
+A fourth trap is not a bug but bites everyone: on Turing, [#5266](https://github.com/Niko1221/Strata/issues/5266) reported `strata-vision.exe` access violations under CUDA 13 — **not reproducible on 0.1.74**, vision works here (CPU path).
+
+---
+
+## Configuration notes
+
+- `--expert-profile expert-profile-40x256.bin` — expert layout for the 256-expert model; tied to the model, not the card.
+- `--expert-cache auto` — sizes the expert cache from *currently free* VRAM at startup, **not** total VRAM. See below.
+- `--kv int8` — KV cache quantization; A/B result below.
+- `--spec 2` — speculative decoding depth; in practice this runs on **prompt lookup**, not MTP (see below).
+- `--vision` — CPU-side vision encoder, 300 tokens per image.
+
+### KV cache: int8 vs q4_0
+
+Same machine, same 9,795-expert cache, unique prompts:
+
+| Metric | int8 (kept) | q4_0 |
+| --- | ---: | ---: |
+| Prefill 17.4K | 1730 tok/s | 1221 tok/s |
+| Prefill 68.7K | 1783 tok/s | 1299 tok/s |
+| TTFT 68.7K | 38.6 s | 53.0 s |
+| Decode 17.4K | 80.6 tok/s | 88.2 tok/s |
+| Decode 68.7K | 72.3 tok/s | 80.0 tok/s |
+
+q4_0 saves 1.17 GiB and buys +9% decode, but costs −29% prefill and +14 s TTFT. **Verdict: keep int8.**
+
+![KV int8 vs q4_0](assets/kv-int8-vs-q4_0.webp)
+
+### MTP: built, but silently discarded
+
+An MTP draft layer was built from hf-mirror (`qwen4_mtp`, spec=3), but the engine log never shows the draft layer loading in `serve` mode — see [Strata #7893](https://github.com/Niko1221/Strata/issues/7893) and [#7882](https://github.com/Niko1221/Strata/issues/7882). A/B decode was 90.7 vs 92.8 tok/s (noise level). Speculative decoding that actually works here is prompt lookup, acceptance 68–72%.
+
+### Expert cache is not reproducible across runs
+
+`--expert-cache auto` computes its size from free VRAM at launch. Two launches of the *same config*:
+
+| Launch | Cached experts | VRAM | Decode |
+| --- | ---: | ---: | ---: |
+| A (busier desktop) | 6,579 | 10.44 GiB | 90.7 tok/s |
+| B (quiet desktop) | 9,795 | 15.54 GiB | 92.8 tok/s |
+
+**Any throughput number is only comparable if the desktop load at launch is recorded alongside it.**
+
+![Expert cache size across two launches](assets/expert-cache-variance.webp)
+
+---
+
+## Known limitations
+
+- **Single card, single machine.** Nothing replicated on another GPU or OS.
+- **One quantization.** UD-IQ4_XS only.
+- **MTP unavailable in serve mode** until upstream fixes land; prompt lookup is the only working speculation path.
+- **Expert cache size varies with desktop load** — decode throughput is not stable across sessions.
+- **Long-context evidence is fit-and-answer only**, no accuracy (needle) testing.
+- **Windows 11 only.** No Linux numbers.
+- Unverified leftovers: `--prefill 4096` vs auto/8192, `--kv-resident 4096` vs 8192 at long prompts, effort low vs high quality, engram-Q8_0 PLE table (+10 GB RAM, RMSE 0.0758 → 0.0053).
+
+---
+
+## Acknowledgements
+
+- [Strata](https://github.com/Niko1221/Strata) — the engine and its official `qwen4exp` support.
+- [Qwen4-35B-A3B on ModelScope](https://www.modelscope.cn/models/Qwen/Qwen4-35B-A3B) / [unsloth GGUF quantizations](https://hf-mirror.com/unsloth/Qwen4-35B-A3B-GGUF) — the model.
+- [hf-mirror](https://hf-mirror.com) — download mirror (direct HF was unreachable).
+- [Qwen4-35B-A3B-Benchmarks](https://github.com/lifeidle/Qwen4-35B-A3B-Benchmarks) — community benchmark repo used for cross-checking.
+
+## License
+
+This write-up and the charts/scripts here are **MIT** (see [LICENSE](LICENSE)). Strata and the Qwen4 model carry their own upstream licenses — they are not covered by this one.
