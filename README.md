@@ -87,6 +87,10 @@ curl http://localhost:8080/v1/chat/completions \
 
 A first response with TTFT around 0.3 s and `n_ctx: 262144` in the response means the stack is up.
 
+A cold start, verbatim from the terminal: the conversation cache keeps the weights resident, ~20 GB of experts load into RAM, then 9,832 experts (15.6 GiB) are packed into VRAM before the server goes live; the first requests prefill at 5–14.5k tok/s while everything warms:
+
+![Cold-start log: cache load, expert-cache fill into VRAM, first prefills](assets/cold-start-log.webp)
+
 ---
 
 ## Benchmarks
@@ -112,6 +116,10 @@ Prefill stays essentially flat from 4K to 32K on this card — which is why the 
 
 In an agent session, 71.3% of prompt tokens are served from the conversation cache instead of being reprocessed, and decode holds at ~74 tok/s across turns.
 
+The live Strata Monitor shows the same kind of session: 9,832 experts cached, context fill visible at a glance, and the REUSED column making the cache hits concrete — 166,789 of 167,366 prompt tokens served from cache:
+
+![Strata Monitor during an agent session: cached experts, context fill, per-request cache reuse](assets/strata-monitor-overview.webp)
+
 ## Long context
 
 The 256K window is real, not just configured: a **252,340-token single prompt completed end-to-end**. Each row is one unique (uncached) prompt, effort off:
@@ -125,6 +133,10 @@ The 256K window is real, not just configured: a **252,340-token single prompt co
 | 252,340 | 1432 tok/s | 55.8 s | 53.6 tok/s |
 
 ![Time to first token vs context length](assets/long-context-ttft.webp)
+
+Raw terminal log of a ~167K-token run: thinking budget 12288, decode holding at ~110–120 tok/s deep into the context, expert cache 100% hit:
+
+![Long-context session log: 167K prompt, thinking, ~118 tok/s decode](assets/long-context-log.webp)
 
 Accuracy at 256K was **not** tested (no needle-in-haystack runs); this only proves the window fits and answers.
 

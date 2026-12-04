@@ -87,6 +87,10 @@ curl http://localhost:8080/v1/chat/completions \
 
 首响 TTFT 约 0.3 秒、响应里 `n_ctx: 262144`，即整套跑通。
 
+冷启动的终端原样：会话缓存让权重常驻内存，约 20 GB 专家先载入 RAM，再把 9,832 个专家（15.6 GiB）填进 VRAM 才放行服务；头几条请求预填 5–14.5k tok/s，边热身边干活：
+
+![冷启动日志：缓存加载、专家缓存填 VRAM、首批预填](assets/cold-start-log.webp)
+
 ---
 
 ## 基准成绩
@@ -112,6 +116,10 @@ curl http://localhost:8080/v1/chat/completions \
 
 Agent 会话中 71.3% 的提示 token 由会话缓存直接供给、无需重算，解码逐轮稳定在 ~74 tok/s。
 
+同一类会话的 Strata Monitor 实时视图：9,832 专家在缓存、上下文占用一目了然，REUSED 列把缓存命中摆得明明白白——167,366 个提示 token 里 166,789 个由缓存供给：
+
+![Agent 会话中的 Strata Monitor：缓存专家、上下文占用、逐请求缓存复用](assets/strata-monitor-overview.webp)
+
 ## 长上下文
 
 256K 窗口是真实可用的，不只是配置上写着：一个 **252,340 token 的单条提示完整跑通**。每行都是一条唯一（未命中缓存）的提示：
@@ -125,6 +133,10 @@ Agent 会话中 71.3% 的提示 token 由会话缓存直接供给、无需重算
 | 252,340 | 1432 tok/s | 55.8 s | 53.6 tok/s |
 
 ![首 token 延迟随上下文长度变化](assets/long-context-ttft.webp)
+
+一条 ~167K token 请求的终端原始日志：思考预算 12288，解码深探到上下文后段仍稳住 ~110–120 tok/s，专家缓存 100% 命中：
+
+![长上下文会话日志：167K 提示、思考、~118 tok/s 解码](assets/long-context-log.webp)
 
 256K 下的**准确性未测**（没做 needle 测试）——这里只证明窗口塞得进、答得出。
 
