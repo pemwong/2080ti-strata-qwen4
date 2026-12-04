@@ -5,7 +5,7 @@
 [![GPU](https://img.shields.io/badge/GPU-RTX%202080%20Ti%2022GB-76b900.svg)](#hardware)
 [![Model](https://img.shields.io/badge/model-Qwen4--35B--A3B--UD--IQ4__XS-orange.svg)](#software)
 
-English | **[中文](README.zh-CN.md)**
+**[English](README.md)** | 中文
 
 在**单张 22 GB RTX 2080 Ti** 上，用 **Strata** 引擎跑 **Qwen4-35B-A3B**（UD-IQ4_XS，256K 上下文）——每一步安装、每一个数字、每一次翻车，全部留档。
 
