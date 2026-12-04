@@ -152,6 +152,8 @@ Three issues account for most of the setup time. Each is reproducible on the lis
 | 2 | Server exits silently during warm-up; log stops at "loading…" | [Strata #7826](https://github.com/Niko1221/Strata/issues/7826): the pack copies a `{% generation %}` tag into the Jinja template; compilation throws and the error is swallowed | Strip the tag from the template (11373 → 11334 bytes); keep the original as `.jinja.orig` |
 | 3 | Model re-downloads from the network on every install despite files being present | Desktop `settings.json` `data_dir` points at an old, empty directory | Always pass `--data-dir <real dir>` explicitly |
 
+> **Update (2026-12-05):** upstream fixed #7881 in Control 0.1.74.x and v0.2.27 (released 2026-12-04) — the UD-IQ4_XS folder no longer asks for the Q4_K_XL second shard, and folders with their own shard names install cleanly. The hard-link workaround above remains the fix on 0.2.26 and earlier; on 0.2.27+ the pitfall is gone.
+
 A fourth trap is not a bug but bites everyone: on Turing, [#5266](https://github.com/Niko1221/Strata/issues/5266) reported `strata-vision.exe` access violations under CUDA 13 — **not reproducible on 0.1.74**, vision works here (CPU path).
 
 ---
