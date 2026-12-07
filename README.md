@@ -158,6 +158,8 @@ Everything comes from three changes over the 12-05 config — `--vram-reserve-mi
 `--spec 4` and `--kv-resident 20480` both measured *worse*; `--kv k8v4` loses 11–29% on this card
 (opposite of 4080 reports — per-card result).
 
+![Decode by context tier: 256K vs 512K vs 1M](assets/tuning-2026-12-07-tiers.webp)
+
 The 256K tier holds **97–106 tok/s at 84% context fill (215K tokens)** in a real DSH session:
 
 ![Strata Monitor: 256K tier, 215K/256K context, 100.5 tok/s, 9,901 experts cached](assets/monitor-256k-200k.png)
@@ -212,6 +214,10 @@ q4_0 saves 1.17 GiB and buys +9% decode, but costs −29% prefill and +14 s TTFT
 
 ![KV int8 vs q4_0](assets/kv-int8-vs-q4_0.webp)
 
+> The 12-07 sweep also A/B'd int8 against `--kv k8v4` (hybrid INT8 K + Q4 V) at the 512K tier:
+> k8v4 was **11–29% slower** here (prefill 2,201 → 1,554 tok/s). That is a per-card result and
+> contradicts 4080 reports — A/B it yourself. Details: [docs/tuning-2026-12-07.md](docs/tuning-2026-12-07.md).
+
 ### MTP does work (A/B against a `--mtp`-less build)
 
 On engine 0.1.75.1 the draft layer loads in `serve` mode and pays off. Same config, only `--mtp`
@@ -228,6 +234,8 @@ Draft acceptance: 90% on repetitive text, 72% at 236K, 43% at 944K. The prompt-l
 drafter still runs underneath (`suffix drafts: 22 windows, 18 of 44 accepted`). The 928 MiB the
 draft layer costs is worth several times its 572 slots. (The 12-05 note that MTP never loaded was
 engine 0.1.74 behaviour; #7893/#7882 were fixed in 0.1.75.x.)
+
+![MTP on vs off: +20% short Q&A, +51% repetitive, +8% at 236K](assets/tuning-2026-12-07-mtp.webp)
 
 ### Expert cache is not reproducible across runs
 
