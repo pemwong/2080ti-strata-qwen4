@@ -62,18 +62,21 @@ Two manual fixes are needed on 0.2.26 (details in [Installation pitfalls](#insta
 
 ### 3. Launch
 
-The engine config used for every number below is checked in as [config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json](config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json) (paths sanitized). Core flags:
+The engine config used for every number below is checked in as [config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json](config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json) (paths sanitized). Core flags (tuned 2026-12-07 — see [docs/tuning-2026-12-07.md](docs/tuning-2026-12-07.md)):
 
 ```
 --pack <data>\packs\qwen4-35b-a3b-ud-iq4_xs
 --native <data>\models\qwen4-35b-a3b\trunk40-UD-IQ4_XS.gguf
 --native-dense-gguf <same as --native>
---ple-gguf Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+--ple-gguf Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
 --expert-profile expert-profile-40x256.bin
---expert-cache auto --prefill 4096 --vram-reserve-mib 512
---kv int8 --vision --spec 2
---max-context 262144 --kv-resident 4096
+--expert-cache auto --prefill auto --vram-reserve-mib 512
+--kv int8 --vision --spec 3
+--max-context 262144 --kv-resident 32768
 ```
+
+512K and 1M tiers only change `--max-context` (524288 / 1048576); both example configs are in
+[config/](config/). One instance at a time — all three tiers share port 8080.
 
 Thinking defaults to `low` effort; vision runs on CPU (300 tokens per image).
 
@@ -95,7 +98,7 @@ A cold start, verbatim from the terminal: the conversation cache keeps the weigh
 
 ## Benchmarks
 
-Measured 2026-12-05 with Strata's `tools/strata_bench.py` (3 runs per test, medians with ranges; full methodology and raw data in [docs/bench-results/](docs/bench-results/)).
+Measured 2026-12-05 with Strata's `tools/strata_bench.py` (3 runs per test, medians with ranges; full methodology and raw data in [docs/bench-results/](docs/bench-results/)). These are the **12-05 configuration** numbers; the 12-07 retune (see [Tuning pass](#tuning-pass-2026-12-07-engine-01751)) lifts short Q&A to 118.1 tok/s, so treat the table below as the older baseline, not the current ceiling.
 
 | Workload | Metric | Result (median, range) |
 | --- | --- | --- |
@@ -140,6 +143,32 @@ Raw terminal log of a ~167K-token run: thinking budget 12288, decode holding at 
 
 Accuracy at 256K was **not** tested (no needle-in-haystack runs); this only proves the window fits and answers.
 
+## Tuning pass (2026-12-07, engine 0.1.75.1)
+
+Full single-variable sweep and raw data: [docs/tuning-2026-12-07.md](docs/tuning-2026-12-07.md).
+
+| Tier | `--max-context` | Short Q&A | 236K ctx | 420K ctx | 944K ctx | 96K prefill | Expert slots |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **256K (default)** | 262,144 | **118.1 tok/s** | 94.1 | — | — | 2,337 tok/s | 9,668 |
+| **512K** | 524,288 | 111.6 | 93.7 | **85.0** | — | 2,201 tok/s | 9,322 |
+| **1M (single-shot)** | 1,048,576 | 84.5 | — | — | **68.6** | 1,470 tok/s | 9,513 |
+
+Everything comes from three changes over the 12-05 config — `--vram-reserve-mib` 2048→512,
+`--kv-resident` 65536→32768, `--prefill` 4096→auto. Short Q&A 104.5 → **118.1 tok/s (+13%)**.
+`--spec 4` and `--kv-resident 20480` both measured *worse*; `--kv k8v4` loses 11–29% on this card
+(opposite of 4080 reports — per-card result).
+
+The 256K tier holds **97–106 tok/s at 84% context fill (215K tokens)** in a real DSH session:
+
+![Strata Monitor: 256K tier, 215K/256K context, 100.5 tok/s, 9,901 experts cached](assets/monitor-256k-200k.png)
+
+The 1M tier completes a 944,523-token prompt end-to-end (11 min prefill, 68.6 tok/s decode) — a
+single-shot long-document tier, not a daily agent tier:
+
+![Strata Monitor: 1M tier reading a 944K-token prompt](assets/monitor-1m-reading.png)
+
+![Strata Monitor: 1M tier after the run, 68.6 tok/s, 648.7 s](assets/monitor-1m-idle.png)
+
 ---
 
 ## Installation pitfalls
@@ -163,7 +192,8 @@ A fourth trap is not a bug but bites everyone: on Turing, [#5266](https://github
 - `--expert-profile expert-profile-40x256.bin` — expert layout for the 256-expert model; tied to the model, not the card.
 - `--expert-cache auto` — sizes the expert cache from *currently free* VRAM at startup, **not** total VRAM. See below.
 - `--kv int8` — KV cache quantization; A/B result below.
-- `--spec 2` — speculative decoding depth; in practice this runs on **prompt lookup**, not MTP (see below).
+- `--spec 3` — MTP verify window. On the 0.1.75.x engine MTP really loads and really pays:
+  a 928 MiB draft layer, +20% short-Q&A decode, +51% on repetitive text (A/B below).
 - `--vision` — CPU-side vision encoder, 300 tokens per image.
 
 ### KV cache: int8 vs q4_0
@@ -182,9 +212,22 @@ q4_0 saves 1.17 GiB and buys +9% decode, but costs −29% prefill and +14 s TTFT
 
 ![KV int8 vs q4_0](assets/kv-int8-vs-q4_0.webp)
 
-### MTP: built, but silently discarded
+### MTP does work (A/B against a `--mtp`-less build)
 
-An MTP draft layer was built from hf-mirror (`qwen4_mtp`, spec=3), but the engine log never shows the draft layer loading in `serve` mode — see [Strata #7893](https://github.com/Niko1221/Strata/issues/7893) and [#7882](https://github.com/Niko1221/Strata/issues/7882). A/B decode was 90.7 vs 92.8 tok/s (noise level). Speculative decoding that actually works here is prompt lookup, acceptance 68–72%.
+On engine 0.1.75.1 the draft layer loads in `serve` mode and pays off. Same config, only `--mtp`
+(and the `qwen4_mtp*` fields) removed:
+
+| Scenario | MTP on | MTP off | Gain |
+| --- | ---: | ---: | ---: |
+| Short Q&A decode | 118.1 tok/s | 98.4 | **+20.0%** |
+| Counting 1–300 | 149.5 | 99.2 | **+50.7%** |
+| 236K-context decode | 94.1 | 87.1 | **+8.0%** |
+| Expert slots | 9,668 | 10,240 (full) | −572 slots |
+
+Draft acceptance: 90% on repetitive text, 72% at 236K, 43% at 944K. The prompt-lookup (suffix)
+drafter still runs underneath (`suffix drafts: 22 windows, 18 of 44 accepted`). The 928 MiB the
+draft layer costs is worth several times its 572 slots. (The 12-05 note that MTP never loaded was
+engine 0.1.74 behaviour; #7893/#7882 were fixed in 0.1.75.x.)
 
 ### Expert cache is not reproducible across runs
 
@@ -205,11 +248,14 @@ An MTP draft layer was built from hf-mirror (`qwen4_mtp`, spec=3), but the engin
 
 - **Single card, single machine.** Nothing replicated on another GPU or OS.
 - **One quantization.** UD-IQ4_XS only.
-- **MTP unavailable in serve mode** until upstream fixes land; prompt lookup is the only working speculation path.
+- **MTP works on 0.1.75.x** (draft layer loads, +20–51% decode); 0.1.74 and earlier never loaded it.
 - **Expert cache size varies with desktop load** — decode throughput is not stable across sessions.
-- **Long-context evidence is fit-and-answer only**, no accuracy (needle) testing.
+- **Long-context evidence is fit-and-answer only**, no accuracy (needle) testing. The 1M tier's
+  944K run proves the window fits and answers, nothing more.
 - **Windows 11 only.** No Linux numbers.
-- Unverified leftovers: `--prefill 4096` vs auto/8192, `--kv-resident 4096` vs 8192 at long prompts, effort low vs high quality, engram-Q8_0 PLE table (+10 GB RAM, RMSE 0.0758 → 0.0053).
+- Not yet measured: `--expert-cache-per-layer`, `--mtp-q4`, `--prefill auto:16384`, `--lookup-sizes`
+  tuning, `--adapt-async 1`, 30-turn stability at 512K/1M, effort low vs high quality, engram-Q8_0
+  PLE table (+10 GB RAM, RMSE 0.0758 → 0.0053).
 
 ---
 

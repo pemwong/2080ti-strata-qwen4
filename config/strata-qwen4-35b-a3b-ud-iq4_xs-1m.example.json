@@ -1,0 +1,37 @@
+{
+  "exe": "component:strata-q4-lite",
+  "args": [
+    "--pack", "<DATA_DIR>\\packs\\qwen4-35b-a3b-ud-iq4_xs",
+    "--native", "<DATA_DIR>\\models\\qwen4-35b-a3b\\trunk40-UD-IQ4_XS.gguf",
+    "--native-dense-gguf", "<DATA_DIR>\\models\\qwen4-35b-a3b\\trunk40-UD-IQ4_XS.gguf",
+    "--ple-gguf", "<DATA_DIR>\\models\\qwen4-35b-a3b\\Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+    "--expert-profile", "<DATA_DIR>\\models\\qwen4-35b-a3b\\expert-profile-40x256.bin",
+    "--expert-cache", "auto",
+    "--prefill", "auto",
+    "--vram-reserve-mib", "512",
+    "--kv", "int8",
+    "--vision",
+    "--spec", "3",
+    "--max-context", "1048576",
+    "--kv-resident", "32768"
+  ],
+  "cwd": "<STRATA_DIR>\\terminal",
+  "tokenizer": "<DATA_DIR>\\packs\\qwen4-35b-a3b-ud-iq4_xs\\tokenizer",
+  "model_name": "qwen4-35b-a3b-ud-iq4_xs-1m",
+  "arch": "qwen4exp_q4_lite",
+  "port": 8080,
+  "drafting": "off",
+  "effort": "low",
+  "thinking": "on",
+  "vision": {
+    "mmproj": "<DATA_DIR>\\models\\qwen4-35b-a3b\\mmproj-BF16.gguf",
+    "model": "<DATA_DIR>\\models\\qwen4-35b-a3b\\trunk40-UD-IQ4_XS.gguf",
+    "gpu": false,
+    "max_tokens": 300,
+    "threads": 6
+  },
+  "qwen4_mtp": "<DATA_DIR>\\models\\qwen4-35b-a3b\\mtp-rt",
+  "qwen4_mtp_mode": "on",
+  "qwen4_mtp_spec": 3,
+  "gpu": 0
+}

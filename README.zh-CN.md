@@ -62,18 +62,20 @@ setup.bat --data-dir D:\Strata-data
 
 ### 3. 启动
 
-本文所有数字所用的引擎配置已入库：[config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json](config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json)（路径已脱敏）。核心参数：
+本文所有数字所用的引擎配置已入库：[config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json](config/strata-qwen4-35b-a3b-ud-iq4_xs.example.json)（路径已脱敏）。核心参数（2026-12-07 调优版，详见 [docs/tuning-2026-12-07.md](docs/tuning-2026-12-07.md)）：
 
 ```
 --pack <data>\packs\qwen4-35b-a3b-ud-iq4_xs
 --native <data>\models\qwen4-35b-a3b\trunk40-UD-IQ4_XS.gguf
 --native-dense-gguf <同 --native>
---ple-gguf Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+--ple-gguf Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
 --expert-profile expert-profile-40x256.bin
---expert-cache auto --prefill 4096 --vram-reserve-mib 512
---kv int8 --vision --spec 2
---max-context 262144 --kv-resident 4096
+--expert-cache auto --prefill auto --vram-reserve-mib 512
+--kv int8 --vision --spec 3
+--max-context 262144 --kv-resident 32768
 ```
+
+512K / 1M 档只改 `--max-context`（524288 / 1048576），示例配置都在 [config/](config/)。三档共用一个 8080 端口，同一时刻只能跑一个实例。
 
 思考默认 `low` 档；视觉走 CPU（单图 300 token）。
 
@@ -95,7 +97,7 @@ curl http://localhost:8080/v1/chat/completions \
 
 ## 基准成绩
 
-2026-12-05 用 Strata 自带 `tools/strata_bench.py` 实测（每项 3 轮，取中位数并给范围；完整方法与原始数据见 [docs/bench-results/](docs/bench-results/)）。
+2026-12-05 用 Strata 自带 `tools/strata_bench.py` 实测（每项 3 轮，取中位数并给范围；完整方法与原始数据见 [docs/bench-results/](docs/bench-results/)）。这是 **12-05 配置**的成绩；12-07 调优后短问答已到 118.1 tok/s（见[调优一轮](#调优一轮2026-12-07引擎-01751)），下表请当作旧基线而非当前上限。
 
 | 场景 | 指标 | 结果（中位数，范围） |
 | --- | --- | --- |
@@ -140,6 +142,28 @@ Agent 会话中 71.3% 的提示 token 由会话缓存直接供给、无需重算
 
 256K 下的**准确性未测**（没做 needle 测试）——这里只证明窗口塞得进、答得出。
 
+## 调优一轮（2026-12-07，引擎 0.1.75.1）
+
+完整单变量扫描与原始数据：[docs/tuning-2026-12-07.md](docs/tuning-2026-12-07.md)。
+
+| 档位 | `--max-context` | 短问答 | 236K 上下文 | 420K 上下文 | 944K 上下文 | 96K 预填 | 专家槽 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **256K（默认）** | 262,144 | **118.1 tok/s** | 94.1 | — | — | 2,337 tok/s | 9,668 |
+| **512K** | 524,288 | 111.6 | 93.7 | **85.0** | — | 2,201 tok/s | 9,322 |
+| **1M（单次长文）** | 1,048,576 | 84.5 | — | — | **68.6** | 1,470 tok/s | 9,513 |
+
+相对 12-05 配置，全部来自三处改动：`--vram-reserve-mib` 2048→512、`--kv-resident` 65536→32768、`--prefill` 4096→auto，短问答 104.5 → **118.1 tok/s（+13%）**。`--spec 4` 与 `--kv-resident 20480` 实测都更差；`--kv k8v4` 在本卡掉 11–29%（与 4080 社区结论相反——属分卡结论）。
+
+256K 档在真实 DSH 会话里、上下文填到 **84%（215K token）时仍有 97–106 tok/s**：
+
+![Strata Monitor：256K 档、215K/256K 上下文、100.5 tok/s、9,901 专家常驻](assets/monitor-256k-200k.png)
+
+1M 档完整跑完 944,523 token 的提示（预填 11 分钟、解码 68.6 tok/s）——定位是单次长文档档，不是日常 agent 档：
+
+![Strata Monitor：1M 档读入 944K token 提示](assets/monitor-1m-reading.png)
+
+![Strata Monitor：1M 档跑完后 68.6 tok/s、648.7 秒](assets/monitor-1m-idle.png)
+
 ---
 
 ## 安装坑
@@ -163,7 +187,7 @@ Agent 会话中 71.3% 的提示 token 由会话缓存直接供给、无需重算
 - `--expert-profile expert-profile-40x256.bin` —— 256 专家模型的专家布局；跟模型走，不跟卡走。
 - `--expert-cache auto` —— 按启动时**当前空闲显存**（而非总显存）决定专家缓存大小，详见下文。
 - `--kv int8` —— KV 缓存量化，A/B 结果见下文。
-- `--spec 2` —— 投机解码深度；实际生效的是 **prompt lookup**，不是 MTP（见下文）。
+- `--spec 3` —— MTP 校验窗口。0.1.75.x 引擎上 MTP 真实加载也真实加速：草稿层占 928 MiB 显存，短问答 +20%、重复文本 +51%（见下文 A/B）。
 - `--vision` —— CPU 侧视觉编码器，单图 300 token。
 
 ### KV 缓存：int8 vs q4_0
@@ -182,9 +206,18 @@ q4_0 省 1.17 GiB、解码 +9%，但预填 −29%、首 token 多等 14 秒。**
 
 ![KV int8 vs q4_0](assets/kv-int8-vs-q4_0.webp)
 
-### MTP：建好了，但被静默丢弃
+### MTP：确实在工作（与去掉 `--mtp` 的对照）
 
-MTP 草稿层已从 hf-mirror 构建（`qwen4_mtp`，spec=3），但引擎日志在 `serve` 模式下从未出现草稿层加载——见 [Strata #7893](https://github.com/Niko1221/Strata/issues/7893) 与 [#7882](https://github.com/Niko1221/Strata/issues/7882)。A/B 解码 90.7 vs 92.8 tok/s（噪声级）。本机真正生效的投机解码是 prompt lookup，接受率 68–72%。
+0.1.75.1 引擎在 `serve` 模式下草稿层会加载，而且真的赚。同配置、只去掉 `--mtp`（连同 `qwen4_mtp*` 字段）：
+
+| 场景 | MTP 开 | MTP 关 | 增益 |
+| --- | ---: | ---: | ---: |
+| 短问答 decode | 118.1 tok/s | 98.4 | **+20.0%** |
+| 数 1–300 | 149.5 | 99.2 | **+50.7%** |
+| 236K 上下文 decode | 94.1 | 87.1 | **+8.0%** |
+| 专家槽位 | 9,668 | 10,240（满） | −572 槽 |
+
+草稿接受率：重复文本 90%、236K 上下文 72%、944K 仅 43%。底下还有 prompt lookup（后缀）草稿在兜底（`suffix drafts: 22 windows, 18 of 44 accepted`）。草稿层占的 928 MiB 显存，换来的是它挤掉的 572 个槽位的好几倍。12-05 那条"MTP 从未加载"是 0.1.74 的行为，#7893/#7882 在 0.1.75.x 已修。
 
 ### 专家缓存跨启动不可复现
 
@@ -205,9 +238,11 @@ MTP 草稿层已从 hf-mirror 构建（`qwen4_mtp`，spec=3），但引擎日志
 
 - **单卡单机。** 没有在其他 GPU 或其他操作系统上复现过。
 - **只测了一档量化。** 仅 UD-IQ4_XS。
-- **serve 模式下 MTP 不可用**，等上游修复；prompt lookup 是唯一生效的投机路径。
+- **MTP 在 0.1.75.x 上可用**（草稿层加载，解码 +20–51%）；0.1.74 及更早从不加载。
 - **专家缓存大小随桌面负载波动** —— 解码吞吐跨会话不稳定。
-- **长上下文只验证了「塞得进、答得出」**，未做准确性（needle）测试。
+- **长上下文只验证了「塞得进、答得出」**，未做准确性（needle）测试；1M 档的 944K 跑通也只证明窗口与稳定。
+- **仅 Windows 11。** 无 Linux 数据。
+- 未验证项：`--expert-cache-per-layer`、`--mtp-q4`、`--prefill auto:16384`、`--lookup-sizes`、`--adapt-async 1`、512K/1M 档 30 轮长稳、effort low vs high 的质量差、engram-Q8_0 PLE 表（RMSE 0.0758→0.0053，代价 +10 GB 内存）。
 - **仅 Windows 11。** 无 Linux 数据。
 - 未验证项：`--prefill 4096` vs auto/8192、`--kv-resident 4096` 对长提示的影响、effort low vs high 的质量差、engram-Q8_0 PLE 表（RMSE 0.0758→0.0053，代价 +10 GB 内存）。
 
